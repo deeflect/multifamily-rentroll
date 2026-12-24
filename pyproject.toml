@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "multifamily-rentroll"
+version = "0.1.0"
+description = "Zero-dependency Python library & CLI for parsing apartment CSV rent rolls, auditing lease-expiration cliffs, and computing net effective rent, loss-to-lease, and rent-increase caps."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Tenenza", email = "hello@tenenza.com" }]
+keywords = ["multifamily", "real-estate", "rent-roll", "proptech", "revenue-management", "fair-market-rent"]
+urls = { Homepage = "https://tenenza.com", Repository = "https://github.com/deeflect/multifamily-rentroll" }
+
+[project.scripts]
+multifamily-rentroll = "multifamily_rentroll:main"
