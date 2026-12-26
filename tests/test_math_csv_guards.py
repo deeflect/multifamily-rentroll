@@ -56,7 +56,7 @@ class NetEffectiveRentValidationTests(unittest.TestCase):
                     )
 
     def test_rejects_non_finite_and_bool_inputs(self):
-        bad_values = (math.nan, math.inf, -math.inf, True)
+        bad_values = (math.nan, math.inf, -math.inf, True, False, "2400", None)
         for bad in bad_values:
             with self.subTest(field="base_rent", value=bad):
                 with self.assertRaises(ValueError):
@@ -102,6 +102,9 @@ class AdjacentMathGuardsTests(unittest.TestCase):
         # Negative increase_pct (rent reduction) remains valid.
         reduction = rent_increase_cap(2000, -2.5, cap_pct=3.0)
         self.assertEqual(reduction["proposed_rent"], 1950)
+        self.assertIsInstance(reduction["proposed_rent"], int)
+        self.assertEqual(reduction["over_cap_amount"], 0)
+        self.assertIsInstance(reduction["over_cap_amount"], int)
         self.assertFalse(reduction["exceeds_cap"])
 
         for args in (
@@ -111,6 +114,11 @@ class AdjacentMathGuardsTests(unittest.TestCase):
             (2000, 3.0, math.nan),
             (2000, 3.0, math.inf),
             (1e308, 200.0, None),
+            (1e308, 100.0),
+            (1.5e308, 50.0, 10.0),
+            (1e308, 50.0, -150.0),
+            (10**308, 100.0),
+            (10**308, 50.0, -150.0),
         ):
             with self.subTest(args=args):
                 with self.assertRaises(ValueError):

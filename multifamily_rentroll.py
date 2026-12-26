@@ -275,6 +275,7 @@ def rent_increase_cap(current_rent: float, increase_pct: float, cap_pct: float |
         raise ValueError("rent_increase_cap inputs overflow finite arithmetic")
     delta = round(raw_delta)
     proposed = current_rent + delta
+    _require_finite("proposed_rent", proposed)
 
     capped: int | None = None
     if cap_val is not None:
@@ -284,12 +285,14 @@ def rent_increase_cap(current_rent: float, increase_pct: float, cap_pct: float |
         capped = math.floor(raw_capped)
 
     exceeds = capped is not None and proposed > capped
+    over_cap = (proposed - capped) if (exceeds and capped is not None) else 0
+    _require_finite("over_cap_amount", over_cap)
     return {
         "proposed_rent": proposed,
         "monthly_delta": delta,
         "capped_max_rent": capped,
         "exceeds_cap": exceeds,
-        "over_cap_amount": (proposed - capped) if (exceeds and capped is not None) else 0,
+        "over_cap_amount": over_cap,
     }
 
 
