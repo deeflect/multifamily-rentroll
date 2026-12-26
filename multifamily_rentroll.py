@@ -12,6 +12,7 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
@@ -85,9 +86,38 @@ def row_problem(r: RentRollRow) -> str | None:
     return None
 
 
+_CSV_FORMULA_TRIGGERS = frozenset(("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20"))
+_CSV_LEADING_CONTROL_TRIGGERS = frozenset(("\t", "\r", "\n"))
+
+
+def _is_csv_ignorable_prefix(ch: str) -> bool:
+    return ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf")
+
+
+def _require_finite(name: str, value: int | float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be a finite number")
+    return numeric
+
+
 def csv_safe_cell(value: object) -> str:
     s = str(value)
-    return f"'{s}" if s[:1] in ("=", "+", "-", "@") else s
+    if not s:
+        return s
+    if s[0] in _CSV_LEADING_CONTROL_TRIGGERS or s.lstrip("\ufeff")[:1] in _CSV_LEADING_CONTROL_TRIGGERS:
+        return f"'{s}"
+    idx = 0
+    while idx < len(s) and _is_csv_ignorable_prefix(s[idx]):
+        idx += 1
+    if idx < len(s) and s[idx] in _CSV_FORMULA_TRIGGERS:
+        return f"'{s}"
+    return s
 
 
 def parse_rent_roll(text: str) -> list[RentRollRow]:
@@ -157,10 +187,30 @@ def analyze_rent_roll(rows: list[RentRollRow]) -> dict:
 
 
 def net_effective_rent(base_rent: float, lease_months: int, free_months: float = 0.0, upfront_credit: float = 0.0) -> dict:
-    gross = base_rent * lease_months
-    concession = min(gross, round(base_rent * free_months + upfront_credit, 2))
+    base_rent_val = _require_finite("base_rent", base_rent)
+    lease_months_val = _require_finite("lease_months", lease_months)
+    free_months_val = _require_finite("free_months", free_months)
+    upfront_credit_val = _require_finite("upfront_credit", upfront_credit)
+
+    if base_rent_val < 0:
+        raise ValueError("base_rent must be non-negative")
+    if lease_months_val <= 0:
+        raise ValueError("lease_months must be greater than 0")
+    if free_months_val < 0:
+        raise ValueError("free_months must be non-negative")
+    if free_months_val > lease_months_val:
+        raise ValueError("free_months cannot exceed lease_months")
+    if upfront_credit_val < 0:
+        raise ValueError("upfront_credit must be non-negative")
+
+    gross = base_rent_val * lease_months_val
+    raw_concession = base_rent_val * free_months_val + upfront_credit_val
+    if not math.isfinite(gross) or not math.isfinite(raw_concession):
+        raise ValueError("net_effective_rent inputs overflow finite arithmetic")
+
+    concession = min(gross, round(raw_concession, 2))
     net_total = max(0.0, gross - concession)
-    net_monthly = round(net_total / lease_months, 2)
+    net_monthly = round(net_total / lease_months_val, 2)
     discount_pct = round((concession / gross) * 100, 1) if gross > 0 else 0.0
     return {
         "gross_contract_value": round(gross, 2),
@@ -178,16 +228,34 @@ def loss_to_lease(
     units: int = 1,
     renewal_share_pct: float = 60.0,
 ) -> dict:
-    gap = market_rent - in_place_rent
-    ltl_pct = round((gap / market_rent) * 100, 1) if market_rent > 0 else 0.0
-    new_to = round(((market_rent - in_place_rent) / in_place_rent) * 100, 1) if in_place_rent > 0 else 0.0
-    ren_to = round(((renewal_offer - in_place_rent) / in_place_rent) * 100, 1) if in_place_rent > 0 else 0.0
-    w = max(0.0, min(100.0, renewal_share_pct)) / 100.0
+    in_place_val = _require_finite("in_place_rent", in_place_rent)
+    market_val = _require_finite("market_rent", market_rent)
+    renewal_val = _require_finite("renewal_offer", renewal_offer)
+    units_val = _require_finite("units", units)
+    renewal_share_val = _require_finite("renewal_share_pct", renewal_share_pct)
+
+    if in_place_val < 0:
+        raise ValueError("in_place_rent must be non-negative")
+    if market_val < 0:
+        raise ValueError("market_rent must be non-negative")
+    if renewal_val < 0:
+        raise ValueError("renewal_offer must be non-negative")
+    if units_val < 0:
+        raise ValueError("units must be non-negative")
+
+    gap = market_val - in_place_val
+    ltl_pct = round((gap / market_val) * 100, 1) if market_val > 0 else 0.0
+    new_to = round(((market_val - in_place_val) / in_place_val) * 100, 1) if in_place_val > 0 else 0.0
+    ren_to = round(((renewal_val - in_place_val) / in_place_val) * 100, 1) if in_place_val > 0 else 0.0
+    w = max(0.0, min(100.0, renewal_share_val)) / 100.0
     blended = round(ren_to * w + new_to * (1.0 - w), 1)
+    annual_gap = gap * 12 * units_val
+    if not all(math.isfinite(v) for v in (gap, ltl_pct, new_to, ren_to, blended, annual_gap)):
+        raise ValueError("loss_to_lease inputs overflow finite arithmetic")
     return {
         "loss_to_lease_per_unit": round(gap, 2),
         "loss_to_lease_pct": ltl_pct,
-        "annual_portfolio_gap": round(gap * 12 * units, 2),
+        "annual_portfolio_gap": round(annual_gap, 2),
         "new_lease_trade_out_pct": new_to,
         "renewal_trade_out_pct": ren_to,
         "blended_trade_out_pct": blended,
@@ -195,9 +263,26 @@ def loss_to_lease(
 
 
 def rent_increase_cap(current_rent: float, increase_pct: float, cap_pct: float | None = None) -> dict:
-    delta = round(current_rent * (increase_pct / 100.0))
+    current_val = _require_finite("current_rent", current_rent)
+    increase_val = _require_finite("increase_pct", increase_pct)
+    cap_val = _require_finite("cap_pct", cap_pct) if cap_pct is not None else None
+
+    if current_val < 0:
+        raise ValueError("current_rent must be non-negative")
+
+    raw_delta = current_val * (increase_val / 100.0)
+    if not math.isfinite(raw_delta):
+        raise ValueError("rent_increase_cap inputs overflow finite arithmetic")
+    delta = round(raw_delta)
     proposed = current_rent + delta
-    capped = math.floor(current_rent * (1.0 + cap_pct / 100.0)) if cap_pct is not None else None
+
+    capped: int | None = None
+    if cap_val is not None:
+        raw_capped = current_val * (1.0 + cap_val / 100.0)
+        if not math.isfinite(raw_capped):
+            raise ValueError("rent_increase_cap inputs overflow finite arithmetic")
+        capped = math.floor(raw_capped)
+
     exceeds = capped is not None and proposed > capped
     return {
         "proposed_rent": proposed,
